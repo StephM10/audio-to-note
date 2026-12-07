@@ -306,13 +306,15 @@ function renderJobDetail(data) {
     preOut.classList.add("hidden");
     saveBtn.classList.remove("hidden");
     segEditor.innerHTML = segments
-      .map(
-        (seg, idx) => `<div class="seg-row" data-idx="${idx}" data-start="${seg.start}" data-end="${seg.end}">
+      .map((seg, idx) => {
+        const rawSpeaker = seg.speaker || "";
+        const displaySpeaker = aliases[rawSpeaker] || rawSpeaker;
+        return `<div class="seg-row" data-idx="${idx}" data-start="${seg.start}" data-end="${seg.end}">
           <span class="seg-ts">${formatSeconds(seg.start)}</span>
-          <input type="text" class="seg-speaker" list="job-speakers-datalist" value="${escapeHtml(seg.speaker || "")}" />
+          <input type="text" class="seg-speaker" list="job-speakers-datalist" data-raw-speaker="${escapeHtml(rawSpeaker)}" value="${escapeHtml(displaySpeaker)}" />
           <textarea class="seg-text" rows="2">${escapeHtml(seg.text || "")}</textarea>
-        </div>`
-      )
+        </div>`;
+      })
       .join("");
   } else if (editMode === "markdown" && trText) {
     segEditor.classList.add("hidden");
@@ -340,8 +342,17 @@ function renderJobDetail(data) {
             `<span class="speaker-chip"><span>${escapeHtml(spk)}&rarr;</span><input type="text" data-spk="${escapeHtml(spk)}" value="${escapeHtml(aliases[spk] || "")}" placeholder="Name"/></span>`
         )
         .join("") +
-      '<button class="btn btn-secondary btn-sm" id="btn-apply-speakers">Apply</button>';
+      '<button class="btn btn-secondary btn-sm" id="btn-apply-speakers">Apply</button>' +
+      '<span id="speaker-apply-msg" class="muted small"></span>';
     $("btn-apply-speakers").addEventListener("click", applySpeakerAliases);
+    bar.querySelectorAll("input[data-spk]").forEach((inp) => {
+      inp.addEventListener("keydown", (e) => {
+        if (e.key === "Enter") {
+          e.preventDefault();
+          applySpeakerAliases();
+        }
+      });
+    });
   } else {
     bar.classList.add("hidden");
   }
@@ -389,16 +400,28 @@ async function applySpeakerAliases() {
   $("speaker-rename-bar").querySelectorAll("input[data-spk]").forEach((inp) => {
     if (inp.value.trim()) aliases[inp.dataset.spk] = inp.value.trim();
   });
-  const res = await api(`/api/jobs/${encodeURIComponent(state.currentJobId)}/speakers`, {
-    method: "PUT",
-    headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ aliases }),
-  });
-  if (state.currentJobData) {
-    state.currentJobData.speaker_aliases = res.speaker_aliases;
-    state.currentJobData.content.transcript_md = res.transcript_md;
-    if (res.polished_md) state.currentJobData.content.polished_md = res.polished_md;
-    renderJobDetail(state.currentJobData);
+  try {
+    const res = await api(`/api/jobs/${encodeURIComponent(state.currentJobId)}/speakers`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ aliases }),
+    });
+    if (state.currentJobData) {
+      state.currentJobData.speaker_aliases = res.speaker_aliases;
+      state.currentJobData.content.transcript_md = res.transcript_md;
+      if (res.polished_md) state.currentJobData.content.polished_md = res.polished_md;
+      renderJobDetail(state.currentJobData);
+    }
+    const msgEl = $("speaker-apply-msg");
+    if (msgEl) {
+      msgEl.textContent = "Applied!";
+      setTimeout(() => {
+        const el = $("speaker-apply-msg");
+        if (el) el.textContent = "";
+      }, 2000);
+    }
+  } catch (err) {
+    alert(`Failed to rename speakers: ${err.message}`);
   }
 }
 
@@ -592,12 +615,19 @@ function bindEvents() {
     const editMode = $("transcript-edit-mode").value;
     const payload = { target };
     if (editMode === "segments") {
-      payload.segments = Array.from($("transcript-segments-editor").querySelectorAll(".seg-row")).map((row) => ({
-        start: parseFloat(row.dataset.start || "0"),
-        end: parseFloat(row.dataset.end || "0"),
-        speaker: row.querySelector(".seg-speaker").value.trim() || "SPEAKER_UNKNOWN",
-        text: row.querySelector(".seg-text").value.trim(),
-      }));
+      const aliases = state.currentJobData?.speaker_aliases || {};
+      payload.segments = Array.from($("transcript-segments-editor").querySelectorAll(".seg-row")).map((row) => {
+        const spkInput = row.querySelector(".seg-speaker");
+        const rawSpeaker = spkInput.dataset.rawSpeaker || "";
+        const entered = spkInput.value.trim() || "SPEAKER_UNKNOWN";
+        const expectedAliased = aliases[rawSpeaker] || rawSpeaker;
+        return {
+          start: parseFloat(row.dataset.start || "0"),
+          end: parseFloat(row.dataset.end || "0"),
+          speaker: rawSpeaker && entered === expectedAliased ? rawSpeaker : entered,
+          text: row.querySelector(".seg-text").value.trim(),
+        };
+      });
     } else if (editMode === "markdown") {
       payload.markdown = $("transcript-md-editor").value;
     } else {
