@@ -29,16 +29,37 @@ from ..config import (
     save_user_config,
 )
 from ..discovery import discover_environment
+from ..hotwords import (
+    append_hotwords,
+    extract_edit_suggestions,
+    extract_llm_suggestions,
+    load_hotwords,
+)
 from ..llm import get_llm_provider
 from ..models import Transcript
 from ..pipeline import JobManager, PipelineOptions, run_pipeline
 from ..prompts import PromptTemplate, list_prompts, save_prompt
+from ..summarizer import format_transcript_for_llm
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
 
 class HotwordsUpdate(BaseModel):
     text: str
+
+
+class HotwordsAppendPayload(BaseModel):
+    entries: list[dict[str, Any]]
+
+
+class SuggestHotwordsPayload(BaseModel):
+    target: str = "raw"
+    llm_provider: str | None = None
+    llm_model: str | None = None
+    llm_base_url: str | None = None
+    llm_api_key: str | None = None
+    max_tokens: int | None = None
+    llm_max_tokens: int | None = None
 
 
 class PromptPayload(BaseModel):
@@ -72,6 +93,9 @@ class ResummarizePayload(BaseModel):
     run_summarize: bool = True
     llm_provider: str | None = None
     llm_model: str | None = None
+    llm_base_url: str | None = None
+    llm_api_key: str | None = None
+    llm_max_tokens: int | None = None
     prompt_id: str | None = None
     custom_system_prompt: str | None = None
     custom_user_prompt: str | None = None
@@ -165,7 +189,34 @@ def create_app(project_root: Path | None = None, config_path: Path | None = None
     def get_environment() -> dict[str, Any]:
         cfg = _get_config()
         env = discover_environment(root, cfg)
-        env["llm_presets"] = LLM_PRESETS
+        presets = dict(LLM_PRESETS)
+        wsl = env.get("wsl") or {}
+        win_ip = wsl.get("host_ip")
+        if wsl.get("is_wsl") and win_ip:
+            presets = {
+                "ollama_win": {
+                    "label": f"Ollama (Windows Host {win_ip})",
+                    "base_url": f"http://{win_ip}:11434/v1",
+                    "default_model": "qwen2.5:7b",
+                },
+                "lm_studio_win": {
+                    "label": f"LM Studio (Windows Host {win_ip})",
+                    "base_url": f"http://{win_ip}:1234/v1",
+                    "default_model": "",
+                },
+                "llama_server_win": {
+                    "label": f"llama-server (Windows Host {win_ip})",
+                    "base_url": f"http://{win_ip}:8080/v1",
+                    "default_model": "",
+                },
+                "vllm_win": {
+                    "label": f"vLLM (Windows Host {win_ip})",
+                    "base_url": f"http://{win_ip}:8000/v1",
+                    "default_model": "",
+                },
+                **presets,
+            }
+        env["llm_presets"] = presets
         env["version"] = __version__
         return env
 
@@ -225,6 +276,18 @@ def create_app(project_root: Path | None = None, config_path: Path | None = None
         target.parent.mkdir(parents=True, exist_ok=True)
         target.write_text(payload.text, encoding="utf-8")
         return {"ok": True, "path": str(target)}
+
+    @app.post("/api/hotwords/append")
+    def append_hotwords_endpoint(payload: HotwordsAppendPayload) -> dict[str, Any]:
+        target = root / "config" / "hotwords.local.txt"
+        if not target.exists():
+            cfg = _get_config()
+            existing = resolve_hotwords_path(root, cfg.get("pipeline", {}).get("hotwords_file"))
+            if existing and existing.exists():
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(existing.read_text(encoding="utf-8"), encoding="utf-8")
+        added, updated_text = append_hotwords(target, payload.entries)
+        return {"ok": True, "added": added, "path": str(target), "text": updated_text}
 
     @app.get("/api/prompts")
     def get_prompts() -> list[dict[str, Any]]:
@@ -374,6 +437,8 @@ def create_app(project_root: Path | None = None, config_path: Path | None = None
             job_cfg["llm"]["providers"]["openai_compat"]["base_url"] = opt_dict["llm_base_url"]
         if opt_dict.get("llm_api_key") and "****" not in str(opt_dict["llm_api_key"]):
             job_cfg["llm"]["providers"]["openai_compat"]["api_key"] = opt_dict["llm_api_key"]
+        if opt_dict.get("llm_max_tokens"):
+            job_cfg["llm"]["max_tokens"] = int(opt_dict["llm_max_tokens"])
 
         pipe_opts = PipelineOptions(
             title=opt_dict.get("title") or input_path.stem,
@@ -404,6 +469,14 @@ def create_app(project_root: Path | None = None, config_path: Path | None = None
         except FileNotFoundError as exc:
             raise HTTPException(status_code=404, detail=str(exc)) from exc
 
+        job_cfg = deepcopy(cfg)
+        if payload.llm_base_url:
+            job_cfg["llm"]["providers"]["openai_compat"]["base_url"] = payload.llm_base_url
+        if payload.llm_api_key and "****" not in payload.llm_api_key:
+            job_cfg["llm"]["providers"]["openai_compat"]["api_key"] = payload.llm_api_key
+        if payload.llm_max_tokens:
+            job_cfg["llm"]["max_tokens"] = int(payload.llm_max_tokens)
+
         pipe_opts = PipelineOptions(
             run_asr=False,
             hotwords_text=payload.hotwords_text,
@@ -416,7 +489,7 @@ def create_app(project_root: Path | None = None, config_path: Path | None = None
             custom_user_prompt=payload.custom_user_prompt,
             output_language=payload.output_language,
         )
-        _start_background_job(None, pipe_opts, cfg, jm, existing_job_id=job_id)
+        _start_background_job(None, pipe_opts, job_cfg, jm, existing_job_id=job_id)
         return {"job_id": job_id, "status": "queued"}
 
     @app.put("/api/jobs/{job_id}/speakers")
@@ -436,7 +509,14 @@ def create_app(project_root: Path | None = None, config_path: Path | None = None
 
     @app.put("/api/jobs/{job_id}/transcript")
     def update_job_transcript(job_id: str, payload: TranscriptUpdatePayload) -> dict[str, Any]:
-        jm = _get_job_manager()
+        cfg = _get_config()
+        jm = _get_job_manager(cfg)
+        before_segments = []
+        try:
+            before_tr = jm.load_transcript(job_id, prefer_polished=(payload.target == "polished"))
+            before_segments = list(before_tr.segments)
+        except FileNotFoundError:
+            pass
         try:
             _, tr = jm.update_transcript(
                 job_id,
@@ -448,6 +528,11 @@ def create_app(project_root: Path | None = None, config_path: Path | None = None
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+        hw_path = resolve_hotwords_path(root, cfg.get("pipeline", {}).get("hotwords_file"))
+        existing_hw = load_hotwords(hw_path)
+        edit_suggestions = extract_edit_suggestions(before_segments, tr.segments, existing_hw)
+
         jdir = jm.job_dir(job_id)
         return {
             "ok": True,
@@ -456,7 +541,42 @@ def create_app(project_root: Path | None = None, config_path: Path | None = None
             "segments": [asdict(seg) for seg in tr.segments],
             "transcript_md": (jdir / "transcript.md").read_text(encoding="utf-8") if (jdir / "transcript.md").exists() else "",
             "polished_md": (jdir / "polished.md").read_text(encoding="utf-8") if (jdir / "polished.md").exists() else "",
+            "suggested_hotwords": [s.to_dict() for s in edit_suggestions],
         }
+
+    @app.post("/api/jobs/{job_id}/hotwords/suggest")
+    def suggest_job_hotwords(job_id: str, payload: SuggestHotwordsPayload) -> dict[str, Any]:
+        cfg = _get_config()
+        jm = _get_job_manager(cfg)
+        try:
+            tr = jm.load_transcript(job_id, prefer_polished=(payload.target == "polished"))
+        except FileNotFoundError as exc:
+            raise HTTPException(status_code=404, detail=str(exc)) from exc
+
+        job_cfg = deepcopy(cfg)
+        if payload.llm_base_url:
+            job_cfg["llm"]["providers"]["openai_compat"]["base_url"] = payload.llm_base_url
+        if payload.llm_api_key and "****" not in payload.llm_api_key:
+            job_cfg["llm"]["providers"]["openai_compat"]["api_key"] = payload.llm_api_key
+
+        llm_id = payload.llm_provider or job_cfg["llm"].get("provider", "openai_compat")
+        llm_model = payload.llm_model or job_cfg["llm"].get("model", "")
+        max_tokens = int(payload.max_tokens or payload.llm_max_tokens or job_cfg["llm"].get("max_tokens", 4096))
+        hw_path = resolve_hotwords_path(root, job_cfg.get("pipeline", {}).get("hotwords_file"))
+        existing_hw = load_hotwords(hw_path)
+
+        try:
+            llm = get_llm_provider(llm_id, root, job_cfg)
+            suggestions = extract_llm_suggestions(
+                format_transcript_for_llm(tr),
+                llm,
+                existing_hw,
+                model=llm_model,
+                max_tokens=max_tokens,
+            )
+            return {"ok": True, "suggestions": [s.to_dict() for s in suggestions]}
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"LLM term extraction failed: {exc}") from exc
 
     @app.get("/api/jobs/{job_id}/events")
     async def stream_job_events(job_id: str) -> StreamingResponse:

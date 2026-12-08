@@ -72,6 +72,9 @@ audio-to-note transcribe meeting.mp4 --asr crispasr
 
 # 对已有逐字稿或历史任务，换一个 Prompt 或 LLM 重新总结（无需重跑 ASR）
 audio-to-note summarize outputs/20261125-120000_meeting --prompt research_discussion --model deepseek-chat
+
+# 从已有任务/逐字稿提取新专业术语，交互式确认后加入热词表
+a2n suggest-hotwords outputs/20261125-120000_meeting --max-tokens 8192
 ```
 
 ---
@@ -96,7 +99,8 @@ audio-to-note summarize outputs/20261125-120000_meeting --prompt research_discus
 - **零前端构建的本地 Web GUI（`audio-to-note serve`）**：
   - WSL2 下直接在 Windows 浏览器中访问，支持**拖拽上传**或**直接浏览本机路径**（大视频无需复制上传）。
   - 自动扫描本地 `models/` 目录下的 `.gguf` / `.onnx`、运行时二进制文件、GPU 与 API 状态。
-  - 实时进度条 + LLM 流式输出预览、在线把 `SPEAKER_0` 改成真实姓名、实时编辑热词表与 Prompt 模板、一键换模型/Prompt 重新总结。
+  - 实时进度条 + LLM 流式输出预览、逐段/Markdown 在线编辑、说话人批量改名（`SPEAKER_0` → 真名）、**自进化词表**（自动从手动纠错学习 + AI 一键提取新术语并勾选确认）、可调 `max_tokens` 与一键换模型/Prompt 重新总结。
+  - **直连本地/Windows LLM**：在 Base URL 中可直接输入简写地址如 `127.0.0.1:8080`（自动补全为 `http://127.0.0.1:8080/v1`，WSL2 下支持自动回退 Windows 宿主机）；使用思考模型时可在界面或设置中调高 `Max Output Tokens`（如 `8192`+）。
 
 ---
 

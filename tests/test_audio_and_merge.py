@@ -2,7 +2,15 @@ from pathlib import Path
 
 from audio_to_note.audio import plan_chunks
 from audio_to_note.config import load_config
-from audio_to_note.hotwords import format_for_asr, format_for_llm, parse_hotwords
+from audio_to_note.hotwords import (
+    append_hotwords,
+    extract_edit_suggestions,
+    extract_llm_suggestions,
+    format_for_asr,
+    format_for_llm,
+    parse_hotwords,
+)
+from audio_to_note.llm import LLMResponse
 from audio_to_note.merge import align_speakers, merge_chunk_segments, normalize_segment
 from audio_to_note.models import Segment, SpeakerTurn, Transcript
 
@@ -104,3 +112,31 @@ def test_transcript_roundtrip_markdown_and_aliases():
 def test_load_default_config_expands_structure(tmp_path: Path):
     cfg = load_config(project_root=tmp_path)
     assert "asr" in cfg and "diarization" in cfg and "llm" in cfg
+
+
+def test_hotword_learning_from_edits_and_llm_and_append(tmp_path: Path):
+    before = [Segment(0.0, 5.0, "SPEAKER_0", "We model cohesion dynamics on chromatin")]
+    after = [Segment(0.0, 5.0, "SPEAKER_0", "We model cohesin dynamics on chromatin")]
+    existing = parse_hotwords("chromatin\n")
+
+    edit_sugs = extract_edit_suggestions(before, after, existing)
+    assert len(edit_sugs) == 1
+    assert edit_sugs[0].term == "cohesin"
+    assert edit_sugs[0].aliases == ["cohesion"]
+
+    class FakeLLM:
+        def complete(self, sys_p, usr_p, **kwargs):
+            return LLMResponse(
+                text='```json\n[{"term": "Peclet number", "aliases": ["pecklet"], "note": "dimensionless ratio"}, {"term": "chromatin", "aliases": [], "note": "dup"}]\n```',
+                model="fake",
+            )
+
+    llm_sugs = extract_llm_suggestions("We study Peclet number and chromatin.", FakeLLM(), existing)
+    assert [s.term for s in llm_sugs] == ["Peclet number"]
+
+    hw_file = tmp_path / "hotwords.local.txt"
+    hw_file.write_text("chromatin\n", encoding="utf-8")
+    added, text = append_hotwords(hw_file, [*edit_sugs, *llm_sugs, *edit_sugs])
+    assert added == 2
+    assert "cohesion -> cohesin" in text
+    assert "pecklet -> Peclet number: dimensionless ratio" in text

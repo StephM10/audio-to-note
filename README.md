@@ -96,7 +96,7 @@ audio-to-note summarize outputs/20261125-120000_meeting --prompt research_discus
 - **Zero-Build Local Web GUI (`audio-to-note serve`)**:
   - Drag-and-drop upload or browse local files directly (ideal for WSL2 + large files).
   - Auto-detects local `.gguf` / `.onnx` models, binaries, GPU, and API readiness.
-  - Live progress + streaming LLM output, inline speaker renaming (`SPEAKER_0` -> `Alice`), editable hotwords & prompts, and one-click re-summarization.
+  - Live progress + streaming LLM output, inline per-segment & Markdown transcript editing, batch speaker renaming (`SPEAKER_0` -> `Alice`), self-evolving hotwords, editable prompts, configurable `max_tokens`, and one-click re-summarization.
 
 ---
 
@@ -115,8 +115,11 @@ See [docs/models.md](docs/models.md) for download commands and detailed benchmar
 
 ## Editable Hotwords & Prompt Templates
 
-- **Hotwords**: Stored in `config/hotwords.local.txt` (gitignored; template in [config/hotwords.example.txt](config/hotwords.example.txt)). Lines starting with `#` are ignored. Supports `wrong term -> right term` and `Term: description` syntax.
+- **Hotwords (Self-Evolving Glossary)**: Stored in `config/hotwords.local.txt` (gitignored; template in [config/hotwords.example.txt](config/hotwords.example.txt)). Lines starting with `#` are ignored. Supports `wrong term -> right term` and `Term: description` syntax.
+  - **Auto-learn from edits (offline)**: Saving manual edits in the Web GUI automatically proposes `wrong -> right` rules for confirmation.
+  - **AI term extraction**: Click **✨ Suggest Terms** in the Web GUI or run `a2n suggest-hotwords <job_id>` to extract new domain terms not yet in your glossary.
 - **Prompts**: Built-in templates live in [src/audio_to_note/prompts/](src/audio_to_note/prompts/) (`meeting_minutes`, `research_discussion`, `lecture_notes`, `transcript_polish`). Editing via the Web GUI or placing `.md` files in `prompts/` overrides or adds templates cleanly.
+- **Local / Windows LLMs & Reasoning Models**: Enter shorthand URLs like `127.0.0.1:8080` (auto-normalized to `http://127.0.0.1:8080/v1`, with automatic WSL2 → Windows host fallback). For reasoning/thinking models (e.g., Qwen thinking, DeepSeek-R1), increase **Max Output Tokens** (e.g., `8192`+) in the LLM panel or Settings.
 
 ---
 

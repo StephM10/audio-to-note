@@ -4,6 +4,7 @@ from unittest.mock import MagicMock, patch
 from audio_to_note.config import load_config
 from audio_to_note.hotwords import parse_hotwords
 from audio_to_note.llm import LLMResponse, get_llm_provider
+from audio_to_note.llm.openai_compat import normalize_openai_base_url
 from audio_to_note.models import Segment, Transcript
 from audio_to_note.prompts import PromptTemplate, get_prompt, list_prompts, save_prompt
 from audio_to_note.summarizer import polish_transcript, summarize_transcript
@@ -99,3 +100,45 @@ def test_polish_and_map_reduce_summarization(tmp_path: Path):
     assert s_meta["mode"] == "map_reduce"
     assert s_meta["map_chunks"] >= 2
     assert summary == "- Bullet summary"
+
+
+def test_normalize_openai_base_url_and_wsl_fallback(tmp_path: Path):
+    import httpx
+
+    assert normalize_openai_base_url("127.0.0.1:8080") == "http://127.0.0.1:8080/v1"
+    assert normalize_openai_base_url("http://127.0.0.1:8080") == "http://127.0.0.1:8080/v1"
+    assert normalize_openai_base_url("http://127.0.0.1:8080/v1/") == "http://127.0.0.1:8080/v1"
+    assert (
+        normalize_openai_base_url("https://generativelanguage.googleapis.com/v1beta/openai")
+        == "https://generativelanguage.googleapis.com/v1beta/openai"
+    )
+
+    cfg = load_config(project_root=tmp_path)
+    cfg["llm"]["providers"]["openai_compat"]["base_url"] = "127.0.0.1:8080"
+    llm = get_llm_provider("openai_compat", tmp_path, cfg)
+
+    seen_urls = []
+
+    def fake_get(url, **kwargs):
+        seen_urls.append(url)
+        if "127.0.0.1" in url:
+            raise httpx.ConnectError("refused")
+        resp = MagicMock()
+        resp.json.return_value = {"data": [{"id": "qwen2.5-7b"}]}
+        return resp
+
+    mock_client = MagicMock()
+    mock_client.__enter__.return_value = mock_client
+    mock_client.get.side_effect = fake_get
+
+    with (
+        patch(
+            "audio_to_note.llm.openai_compat.detect_wsl_windows_host",
+            return_value={"is_wsl": True, "host_ip": "172.19.48.1", "active_endpoints": []},
+        ),
+        patch("audio_to_note.llm.openai_compat.httpx.Client", return_value=mock_client),
+    ):
+        models = llm.list_models()
+
+    assert models == ["qwen2.5-7b"]
+    assert seen_urls == ["http://127.0.0.1:8080/v1/models", "http://172.19.48.1:8080/v1/models"]

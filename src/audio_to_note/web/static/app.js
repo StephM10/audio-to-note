@@ -179,15 +179,16 @@ async function loadInitial() {
   // LLM presets & fields
   const presets = env.llm_presets || {};
   $("llm-preset").innerHTML =
-    '<option value="custom">Custom</option>' +
+    '<option value="">-- Optional preset --</option>' +
     Object.entries(presets)
       .map(([k, v]) => `<option value="${k}">${escapeHtml(v.label)}</option>`)
       .join("");
   $("llm-provider").value = cfg.llm?.provider || "openai_compat";
-  $("llm-preset").value = cfg.llm?.preset || "ollama";
+  $("llm-preset").value = "";
   $("llm-base-url").value = cfg.llm?.providers?.openai_compat?.base_url || "";
   $("llm-api-key").value = cfg.llm?.providers?.openai_compat?.api_key || "";
   $("llm-model").value = cfg.llm?.model || "";
+  $("llm-max-tokens").value = cfg.llm?.max_tokens || 4096;
   $("output-language").value = cfg.pipeline?.output_language || "auto";
   $("toggle-polish").checked = !!cfg.pipeline?.polish_enabled;
   $("toggle-summarize").checked = cfg.pipeline?.summarize_enabled !== false;
@@ -253,6 +254,30 @@ function formatSeconds(sec) {
   const m = String(Math.floor((total % 3600) / 60)).padStart(2, "0");
   const s = String(total % 60).padStart(2, "0");
   return `${h}:${m}:${s}`;
+}
+
+function showSuggestedHotwords(items, subtitle) {
+  const card = $("hotwords-suggest-card");
+  const list = $("hotwords-suggest-list");
+  if (!items || !items.length) {
+    card.classList.add("hidden");
+    list.innerHTML = "";
+    return;
+  }
+  $("hotwords-suggest-sub").textContent = subtitle || "Review & confirm before adding to your glossary";
+  $("hotwords-suggest-msg").textContent = "";
+  list.innerHTML = items
+    .map(
+      (item, idx) => `<div class="suggest-row" data-idx="${idx}">
+        <input type="checkbox" class="sug-check" checked />
+        <span class="suggest-src">${escapeHtml(item.source || "ai")}</span>
+        <input type="text" class="sug-term" value="${escapeHtml(item.term || "")}" placeholder="Term" />
+        <input type="text" class="sug-aliases" value="${escapeHtml((item.aliases || []).join(", "))}" placeholder="Wrong variant(s)" />
+        <input type="text" class="sug-note" value="${escapeHtml(item.note || "")}" placeholder="Short note (optional)" />
+      </div>`
+    )
+    .join("");
+  card.classList.remove("hidden");
 }
 
 function renderJobDetail(data) {
@@ -446,6 +471,7 @@ async function startPipeline(runSummarize) {
     llm_base_url: $("llm-base-url").value.trim(),
     llm_api_key: $("llm-api-key").value.trim(),
     llm_model: $("llm-model").value.trim(),
+    llm_max_tokens: parseInt($("llm-max-tokens").value || "4096", 10) || null,
     prompt_id: $("prompt-select").value,
     custom_system_prompt: $("prompt-system-editor").value,
     custom_user_prompt: $("prompt-user-editor").value,
@@ -512,6 +538,9 @@ function bindEvents() {
       $("llm-base-url").value = preset.base_url;
       if (preset.default_model) $("llm-model").value = preset.default_model;
     }
+  });
+  $("llm-base-url").addEventListener("input", () => {
+    $("llm-preset").value = "";
   });
 
   // Dropzone
@@ -651,6 +680,70 @@ function bindEvents() {
     }
     $("transcript-save-msg").textContent = "Saved!";
     setTimeout(() => ($("transcript-save-msg").textContent = ""), 2000);
+    if (res.suggested_hotwords?.length) {
+      showSuggestedHotwords(res.suggested_hotwords, "Learned from your transcript edits — confirm to add:");
+    }
+  });
+
+  $("btn-suggest-hotwords").addEventListener("click", async () => {
+    if (!state.currentJobId) return;
+    const btn = $("btn-suggest-hotwords");
+    btn.disabled = true;
+    btn.textContent = "Extracting...";
+    try {
+      const res = await api(`/api/jobs/${encodeURIComponent(state.currentJobId)}/hotwords/suggest`, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          target: $("transcript-view-mode").value,
+          llm_model: $("resum-model").value.trim() || $("llm-model").value.trim() || null,
+          llm_base_url: $("llm-base-url").value.trim() || null,
+          llm_api_key: $("llm-api-key").value.trim() || null,
+          max_tokens: parseInt($("llm-max-tokens").value || "0", 10) || null,
+        }),
+      });
+      if (res.suggestions?.length) {
+        showSuggestedHotwords(res.suggestions, `AI extracted ${res.suggestions.length} new candidate term(s):`);
+      } else {
+        alert("No new domain terms found (your glossary already covers this transcript).");
+      }
+    } catch (err) {
+      alert(err.message);
+    } finally {
+      btn.disabled = false;
+      btn.textContent = "✨ Suggest Terms";
+    }
+  });
+
+  $("btn-dismiss-suggest").addEventListener("click", () => {
+    $("hotwords-suggest-card").classList.add("hidden");
+  });
+
+  $("btn-add-suggested-hotwords").addEventListener("click", async () => {
+    const entries = [];
+    $("hotwords-suggest-list").querySelectorAll(".suggest-row").forEach((row) => {
+      if (!row.querySelector(".sug-check").checked) return;
+      const term = row.querySelector(".sug-term").value.trim();
+      if (!term) return;
+      const aliases = row.querySelector(".sug-aliases").value
+        .split(",")
+        .map((s) => s.trim())
+        .filter(Boolean);
+      const note = row.querySelector(".sug-note").value.trim();
+      entries.push({ term, aliases, note });
+    });
+    if (!entries.length) {
+      $("hotwords-suggest-card").classList.add("hidden");
+      return;
+    }
+    const res = await api("/api/hotwords/append", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ entries }),
+    });
+    $("hotwords-editor").value = res.text || "";
+    $("hotwords-suggest-msg").textContent = `Added ${res.added} term(s)!`;
+    setTimeout(() => $("hotwords-suggest-card").classList.add("hidden"), 1200);
   });
   $("btn-copy-transcript").addEventListener("click", () => {
     const mode = $("transcript-view-mode").value;
@@ -669,7 +762,11 @@ function bindEvents() {
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         prompt_id: $("resum-prompt").value,
-        llm_model: $("resum-model").value.trim() || null,
+        llm_provider: $("llm-provider").value || null,
+        llm_base_url: $("llm-base-url").value.trim() || null,
+        llm_api_key: $("llm-api-key").value.trim() || null,
+        llm_model: $("resum-model").value.trim() || $("llm-model").value.trim() || null,
+        llm_max_tokens: parseInt($("llm-max-tokens").value || "0", 10) || null,
         run_polish: $("resum-polish").checked,
         run_summarize: true,
       }),
@@ -734,6 +831,7 @@ function bindEvents() {
     $("set-llm-url").value = cfg.llm?.providers?.openai_compat?.base_url || "";
     $("set-llm-key").value = cfg.llm?.providers?.openai_compat?.api_key || "";
     $("set-llm-model").value = cfg.llm?.model || "";
+    $("set-llm-max-tokens").value = cfg.llm?.max_tokens || 4096;
     $("set-llm-ctx").value = cfg.llm?.max_context_tokens || 12000;
     $("modal-settings").classList.remove("hidden");
   });
@@ -754,6 +852,7 @@ function bindEvents() {
       },
       llm: {
         model: $("set-llm-model").value.trim(),
+        max_tokens: parseInt($("set-llm-max-tokens").value || "4096", 10),
         max_context_tokens: parseInt($("set-llm-ctx").value || "12000", 10),
         providers: {
           openai_compat: { base_url: $("set-llm-url").value.trim(), api_key: $("set-llm-key").value.trim() },

@@ -88,17 +88,54 @@ def test_web_api_endpoints_end_to_end(tmp_path: Path):
     assert r_spk.status_code == 200
     assert "Dr. Lin" in r_spk.json()["transcript_md"]
 
-    # Per-segment speaker & text editing
+    # Per-segment speaker & text editing (also triggers diff-based hotword suggestion)
     r_seg_edit = client.put(
         f"/api/jobs/{job_id}/transcript",
         json={
             "target": "raw",
-            "segments": [{"start": 0.0, "end": 3.0, "speaker": "SPEAKER_1", "text": "Edited segment text"}],
+            "segments": [{"start": 0.0, "end": 3.0, "speaker": "SPEAKER_1", "text": "API cohesin segment"}],
         },
     )
     assert r_seg_edit.status_code == 200
     assert r_seg_edit.json()["speakers"] == ["SPEAKER_1"]
-    assert "Edited segment text" in r_seg_edit.json()["transcript_md"]
+    assert "API cohesin segment" in r_seg_edit.json()["transcript_md"]
+    assert any(s["term"] == "cohesin" for s in r_seg_edit.json()["suggested_hotwords"])
+
+    # Append confirmed hotword suggestion
+    r_app = client.post("/api/hotwords/append", json={"entries": r_seg_edit.json()["suggested_hotwords"]})
+    assert r_app.status_code == 200
+    assert r_app.json()["added"] == 1
+    assert "cohesin" in r_app.json()["text"]
+
+    # AI suggest hotwords endpoint with explicit max_tokens
+    class SuggestLLM:
+        def complete(self, sys_p, usr_p, **kwargs):
+            assert kwargs.get("max_tokens") == 8192
+            return LLMResponse(text='[{"term": "Langevin", "aliases": [], "note": "dynamics"}]', model="mock-m")
+
+    with patch("audio_to_note.web.app.get_llm_provider", return_value=SuggestLLM()):
+        r_sug = client.post(
+            f"/api/jobs/{job_id}/hotwords/suggest",
+            json={"target": "raw", "max_tokens": 8192},
+        )
+    assert r_sug.status_code == 200
+    assert r_sug.json()["suggestions"][0]["term"] == "Langevin"
+
+    # AI hotword suggestion endpoint
+    class FakeSuggestLLM:
+        def complete(self, sys_p, usr_p, **kwargs):
+            return LLMResponse(
+                text='[{"term": "Peclet number", "aliases": [], "note": "ratio"}]',
+                model="mock-m",
+            )
+
+    with patch("audio_to_note.web.app.get_llm_provider", return_value=FakeSuggestLLM()):
+        r_ai_sug = client.post(
+            f"/api/jobs/{job_id}/hotwords/suggest",
+            json={"target": "raw", "max_tokens": 8192},
+        )
+    assert r_ai_sug.status_code == 200
+    assert r_ai_sug.json()["suggestions"][0]["term"] == "Peclet number"
 
     # Markdown transcript editing
     r_md_edit = client.put(

@@ -61,3 +61,13 @@ Any OpenAI-compatible `/v1/chat/completions` endpoint works:
 
 ### Tips for Long Meetings
 - If using a local model with an 8K–16K context window, keep `llm.max_context_tokens` around `8000`–`12000`. `audio-to-note` automatically switches to **Map-Reduce** chunked summarization so nothing gets silently truncated.
+
+### Connecting WSL2 to a Local LLM Running on Windows
+If `audio-to-note` runs in WSL2 while Ollama / LM Studio / `llama-server` runs on Windows:
+1. **Easiest (Windows 11 22H2+):** Enable mirrored networking in `C:\Users\<YourName>\.wslconfig`:
+   ```ini
+   [wsl2]
+   networkingMode=mirrored
+   ```
+   Then run `wsl --shutdown` in PowerShell. `http://127.0.0.1:11434/v1` works directly from WSL2!
+2. **Classic NAT mode:** Expose your Windows LLM on `0.0.0.0` (e.g., set Windows env `OLLAMA_HOST=0.0.0.0:11434` for Ollama, or toggle **Serve on Local Network** in LM Studio) and allow the port in Windows Firewall. `audio-to-note` automatically detects your Windows host IP (`a2n doctor` and Web GUI **Quick Preset → Windows Host**).

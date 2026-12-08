@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import importlib.util
 import shutil
+import socket
 import subprocess
 from pathlib import Path
 from typing import Any
@@ -23,6 +24,56 @@ def _scan_files(root: Path, suffixes: tuple[str, ...], max_depth: int = 4) -> li
         if path.is_file() and path.suffix.lower() in suffixes and ".part" not in path.name:
             found.append(str(path))
     return sorted(found)
+
+
+def detect_wsl_windows_host() -> dict[str, Any]:
+    """Detect Windows host IP and reachable local LLM ports when running inside WSL2."""
+    proc_ver = Path("/proc/version")
+    is_wsl = proc_ver.is_file() and "microsoft" in proc_ver.read_text(encoding="utf-8", errors="ignore").lower()
+    if not is_wsl:
+        return {"is_wsl": False, "host_ip": "", "active_endpoints": []}
+
+    host_ip = ""
+    try:
+        res = subprocess.run(
+            ["ip", "route", "show", "default"],
+            check=True,
+            capture_output=True,
+            text=True,
+            timeout=1.5,
+        )
+        for line in res.stdout.splitlines():
+            parts = line.split()
+            if len(parts) >= 3 and parts[0] == "default" and parts[1] == "via":
+                host_ip = parts[2].strip()
+                break
+    except (subprocess.SubprocessError, OSError):
+        pass
+
+    if not host_ip:
+        resolv = Path("/etc/resolv.conf")
+        if resolv.is_file():
+            for line in resolv.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if line.strip().startswith("nameserver "):
+                    host_ip = line.split()[1].strip()
+                    break
+
+    active: list[dict[str, Any]] = []
+    if host_ip:
+        known_ports = [
+            (11434, "Ollama (Windows)"),
+            (1234, "LM Studio (Windows)"),
+            (8080, "llama-server (Windows)"),
+            (8000, "vLLM (Windows)"),
+        ]
+        for port, label in known_ports:
+            try:
+                with socket.create_connection((host_ip, port), timeout=0.15):
+                    active.append({"label": label, "port": port, "base_url": f"http://{host_ip}:{port}/v1"})
+            except OSError:
+                continue
+
+    return {"is_wsl": True, "host_ip": host_ip, "active_endpoints": active}
 
 
 def detect_gpu() -> dict[str, Any]:
@@ -317,6 +368,7 @@ def discover_environment(project_root: Path, config: dict[str, Any]) -> dict[str
     return {
         "project_root": str(project_root),
         "gpu": gpu,
+        "wsl": detect_wsl_windows_host(),
         "tools": [item.to_dict() for item in tools],
         "asr": [item.to_dict() for item in asr_statuses],
         "diarization": [item.to_dict() for item in diar_statuses],

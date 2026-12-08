@@ -26,10 +26,12 @@ from .config import (
     save_user_config,
 )
 from .discovery import discover_environment
+from .hotwords import append_hotwords, extract_llm_suggestions, load_hotwords
 from .llm import get_llm_provider
 from .models import Transcript
 from .pipeline import JobManager, PipelineOptions, run_pipeline
 from .prompts import list_prompts
+from .summarizer import format_transcript_for_llm
 
 console = Console()
 
@@ -321,6 +323,94 @@ def doctor(config_path: Path | None) -> None:
             f"[bold]Stage 4-5 (LLM Summarization, optional):[/] {status_txt} — {test_res['detail']} "
             "[dim](does not affect transcription)[/]"
         )
+
+    wsl = env.get("wsl") or {}
+    if wsl.get("is_wsl") and wsl.get("host_ip"):
+        active = wsl.get("active_endpoints") or []
+        if active:
+            found = ", ".join(f"{ep['label']} ({ep['base_url']})" for ep in active)
+            console.print(f"[bold]WSL2 -> Windows LLM detected:[/] [green]{found}[/]")
+        else:
+            console.print(
+                f"[bold]WSL2 -> Windows Host IP:[/] {wsl['host_ip']} "
+                "[dim](if running Ollama/LM Studio on Windows, bind it to 0.0.0.0 or enable WSL2 mirrored networking)[/]"
+            )
+
+
+@main.command("suggest-hotwords")
+@click.argument("target", type=str)
+@click.option("--llm", "llm_provider", default=None, help="LLM provider")
+@click.option("--model", "llm_model", default=None, help="Override LLM model")
+@click.option("--max-tokens", type=int, default=None, help="Override LLM max_tokens")
+@click.option("--yes", "-y", "auto_yes", is_flag=True, help="Append all suggestions without prompting")
+@click.option("--config", "config_path", type=click.Path(path_type=Path), default=None, help="Path to config.yaml")
+def suggest_hotwords(
+    target: str,
+    llm_provider: str | None,
+    llm_model: str | None,
+    max_tokens: int | None,
+    auto_yes: bool,
+    config_path: Path | None,
+) -> None:
+    """Extract candidate domain terms from a job/transcript and append confirmed ones to hotwords."""
+    root, cfg, jm = _load_runtime(config_path)
+    target_path = Path(target).expanduser()
+    if (jm.outputs_dir / target / "job.json").exists():
+        tr = jm.load_transcript(target)
+    elif target_path.is_dir() and (target_path / "job.json").exists():
+        tr = JobManager(target_path.parent).load_transcript(target_path.name)
+    elif target_path.is_file():
+        if target_path.suffix.lower() == ".json":
+            tr = Transcript.from_dict(json.loads(target_path.read_text(encoding="utf-8")))
+        else:
+            tr = Transcript.from_markdown(target_path.read_text(encoding="utf-8"))
+    else:
+        raise click.ClickException(f"Target not found as job ID or file: {target}")
+
+    hw_path = resolve_hotwords_path(root, cfg.get("pipeline", {}).get("hotwords_file"))
+    existing = load_hotwords(hw_path)
+    llm_id = llm_provider or cfg.get("llm", {}).get("provider", "openai_compat")
+    model_name = llm_model or cfg.get("llm", {}).get("model", "")
+    llm = get_llm_provider(llm_id, root, cfg)
+
+    console.print("[cyan]Extracting candidate domain terms with LLM...[/]")
+    effective_max_tokens = int(max_tokens or cfg.get("llm", {}).get("max_tokens", 4096))
+    suggestions = extract_llm_suggestions(
+        format_transcript_for_llm(tr),
+        llm,
+        existing,
+        model=model_name,
+        max_tokens=effective_max_tokens,
+    )
+    if not suggestions:
+        console.print("[green]No new domain terms suggested (glossary already up to date).[/]")
+        return
+
+    table = Table(title="Suggested New Hotwords", show_lines=True)
+    table.add_column("#", style="cyan", no_wrap=True)
+    table.add_column("Term", style="bold")
+    table.add_column("Wrong -> Right")
+    table.add_column("Note")
+    for idx, item in enumerate(suggestions, start=1):
+        table.add_row(str(idx), item.term, ", ".join(item.aliases), item.note)
+    console.print(table)
+
+    if auto_yes:
+        chosen = suggestions
+    else:
+        ans = click.prompt("Enter numbers to add (e.g. 1,3), 'all', or 'none'", default="all").strip().lower()
+        if ans in ("none", "n", ""):
+            console.print("Skipped.")
+            return
+        if ans in ("all", "a", "y", "yes"):
+            chosen = suggestions
+        else:
+            indices = {int(tok.strip()) for tok in ans.split(",") if tok.strip().isdigit()}
+            chosen = [item for idx, item in enumerate(suggestions, start=1) if idx in indices]
+
+    dest = root / "config" / "hotwords.local.txt"
+    added, _ = append_hotwords(dest, chosen)
+    console.print(f"[green]✓[/] Added {added} new term(s) to {dest}")
 
 
 @main.command()

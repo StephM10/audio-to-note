@@ -164,9 +164,9 @@
                     <option value="llama_cli">llama-cli (Local GGUF)</option>
                   </select>
                 </label>
-                <label>Quick Preset
+                <label>Quick Preset (optional)
                   <select id="llm-preset">
-                    <option value="custom">Custom</option>
+                    <option value="">-- Optional preset --</option>
                   </select>
                 </label>
                 <label>Output Language
@@ -181,7 +181,7 @@
 
               <div class="three-col">
                 <label>Base URL
-                  <input type="text" id="llm-base-url" placeholder="http://127.0.0.1:11434/v1" />
+                  <input type="text" id="llm-base-url" placeholder="127.0.0.1:8080 or https://api.openai.com/v1" />
                 </label>
                 <label>API Key (leave blank/masked if saved)
                   <input type="password" id="llm-api-key" placeholder="sk-... or ollama" />
@@ -195,9 +195,12 @@
                 </label>
               </div>
 
-              <div class="two-col">
+              <div class="three-col">
                 <label>Prompt Template
                   <select id="prompt-select"></select>
+                </label>
+                <label>Max Output Tokens
+                  <input type="number" id="llm-max-tokens" min="256" max="131072" step="256" placeholder="4096" />
                 </label>
                 <div class="row-end align-bottom">
                   <button type="button" class="btn btn-secondary btn-sm" id="btn-test-llm">Test LLM Connection</button>
@@ -275,11 +278,24 @@
                 </select>
                 <button class="btn btn-primary btn-sm hidden" id="btn-save-transcript">Save Edits</button>
                 <span id="transcript-save-msg" class="muted small"></span>
+                <button class="btn btn-secondary btn-sm" id="btn-suggest-hotwords" title="Use AI to extract new domain terms for your glossary">✨ Suggest Terms</button>
                 <button class="btn btn-secondary btn-sm" id="btn-copy-transcript">Copy</button>
                 <a class="btn btn-secondary btn-sm" id="link-dl-transcript" download>Download .md</a>
               </div>
             </div>
             <div id="speaker-rename-bar" class="speaker-bar hidden"></div>
+            <div id="hotwords-suggest-card" class="suggest-card hidden">
+              <div class="suggest-header">
+                <strong>✨ Suggested New Hotwords</strong>
+                <span class="muted small" id="hotwords-suggest-sub">Review &amp; confirm before adding to your glossary</span>
+              </div>
+              <div id="hotwords-suggest-list" class="suggest-list"></div>
+              <div class="row-end mt-8">
+                <span id="hotwords-suggest-msg" class="muted small"></span>
+                <button type="button" class="btn btn-ghost btn-sm" id="btn-dismiss-suggest">Dismiss</button>
+                <button type="button" class="btn btn-primary btn-sm" id="btn-add-suggested-hotwords">Add Selected to Hotwords</button>
+              </div>
+            </div>
             <datalist id="job-speakers-datalist"></datalist>
             <div id="transcript-segments-editor" class="segments-editor hidden"></div>
             <textarea id="transcript-md-editor" class="doc-textarea hidden"></textarea>
@@ -333,6 +349,7 @@
         <label>LLM Base URL <input type="text" id="set-llm-url" /></label>
         <label>LLM API Key <input type="password" id="set-llm-key" /></label>
         <label>Default LLM Model <input type="text" id="set-llm-model" /></label>
+        <label>Default Max Output Tokens (increase e.g. 8192+ for thinking models) <input type="number" id="set-llm-max-tokens" min="256" step="256" /></label>
         <label>Max Context Tokens (triggers Map-Reduce above this) <input type="number" id="set-llm-ctx" /></label>
       </div>
       <div class="modal-footer">

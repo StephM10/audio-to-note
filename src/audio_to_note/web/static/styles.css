@@ -284,6 +284,24 @@ input:focus, select:focus, textarea:focus { outline: none; border-color: var(--a
 .speaker-chip { display: inline-flex; align-items: center; gap: 4px; font-size: 12px; }
 .speaker-chip input { width: 110px; padding: 4px 6px; font-size: 12px; }
 
+.suggest-card {
+  background: rgba(79, 140, 255, 0.08);
+  border: 1px solid rgba(79, 140, 255, 0.35);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 10px;
+}
+.suggest-header { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; font-size: 12.5px; }
+.suggest-list { display: flex; flex-direction: column; gap: 6px; max-height: 220px; overflow-y: auto; }
+.suggest-row {
+  display: grid;
+  grid-template-columns: 20px 58px 1fr 1fr 1.2fr;
+  gap: 6px;
+  align-items: center;
+}
+.suggest-row input[type="text"] { padding: 4px 6px; font-size: 12px; }
+.suggest-src { font-size: 10px; text-transform: uppercase; text-align: center; padding: 2px 5px; border-radius: 4px; background: var(--panel-2); color: var(--accent); }
+
 .resummarize-bar {
   display: flex;
   gap: 8px;
