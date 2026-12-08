@@ -37,10 +37,29 @@ def test_web_api_endpoints_end_to_end(tmp_path: Path):
     r_hw_put = client.put("/api/hotwords", json={"text": "VibeVoice\nPyannote\n"})
     assert r_hw_put.status_code == 200
 
-    # Prompts CRUD
+    # Prompts CRUD + reset built-in override
     r_pr = client.get("/api/prompts")
     assert r_pr.status_code == 200
     assert len(r_pr.json()) >= 4
+
+    r_pr_put = client.put(
+        "/api/prompts/meeting_minutes",
+        json={
+            "name": "Meeting Minutes (Edited)",
+            "description": "Custom override",
+            "stage": "summarize",
+            "system_prompt": "Custom sys",
+            "user_prompt": "Custom {transcript}",
+        },
+    )
+    assert r_pr_put.status_code == 200
+    assert r_pr_put.json()["prompt"]["name"] == "Meeting Minutes (Edited)"
+
+    r_pr_del = client.delete("/api/prompts/meeting_minutes")
+    assert r_pr_del.status_code == 200
+    assert r_pr_del.json()["action"] == "reset"
+    restored = [p for p in r_pr_del.json()["prompts"] if p["id"] == "meeting_minutes"][0]
+    assert restored["builtin"] is True
 
     # Submit uploaded audio job (mocked ASR & LLM)
     class FakeASR:

@@ -819,8 +819,9 @@ function bindEvents() {
   });
 
   $("btn-settings").addEventListener("click", async () => {
-    const cfg = await api("/api/config");
+    const [cfg, prompts] = await Promise.all([api("/api/config"), api("/api/prompts")]);
     state.config = cfg;
+    state.prompts = prompts;
     $("set-crisp-bin").value = cfg.asr?.providers?.crispasr?.runtime_bin || "";
     $("set-crisp-model").value = cfg.asr?.providers?.crispasr?.model || "";
     $("set-oasr-url").value = cfg.asr?.providers?.openai_compat?.base_url || "";
@@ -833,7 +834,101 @@ function bindEvents() {
     $("set-llm-model").value = cfg.llm?.model || "";
     $("set-llm-max-tokens").value = cfg.llm?.max_tokens || 4096;
     $("set-llm-ctx").value = cfg.llm?.max_context_tokens || 12000;
+    renderSettingsPromptManager(prompts[0]?.id || "");
     $("modal-settings").classList.remove("hidden");
+  });
+
+  function refreshPromptDropdowns() {
+    const sumPrompts = state.prompts.filter((p) => p.stage !== "polish");
+    const opts = sumPrompts
+      .map((p) => `<option value="${p.id}">${escapeHtml(p.name)}</option>`)
+      .join("");
+    const prevSel = $("prompt-select").value;
+    const prevResum = $("resum-prompt").value;
+    $("prompt-select").innerHTML = opts;
+    $("resum-prompt").innerHTML = opts;
+    if (sumPrompts.some((p) => p.id === prevSel)) $("prompt-select").value = prevSel;
+    if (sumPrompts.some((p) => p.id === prevResum)) $("resum-prompt").value = prevResum;
+    syncPromptEditor();
+  }
+
+  function renderSettingsPromptManager(activeId) {
+    const listEl = $("set-prompt-list");
+    listEl.innerHTML = state.prompts
+      .map(
+        (p) => `<div class="prompt-item ${p.id === activeId ? "active" : ""}" data-pid="${escapeHtml(p.id)}">
+          <div class="prompt-item-name">${escapeHtml(p.name)}</div>
+          <div class="prompt-item-meta"><span>${escapeHtml(p.stage)}</span><span>${p.builtin ? "built-in" : "custom"}</span></div>
+        </div>`
+      )
+      .join("");
+    listEl.querySelectorAll(".prompt-item").forEach((el) => {
+      el.addEventListener("click", () => renderSettingsPromptManager(el.dataset.pid));
+    });
+    const tpl = state.prompts.find((p) => p.id === activeId);
+    if (tpl) {
+      $("set-prompt-id").value = tpl.id;
+      $("set-prompt-id").readOnly = true;
+      $("set-prompt-name").value = tpl.name || "";
+      $("set-prompt-desc").value = tpl.description || "";
+      $("set-prompt-stage").value = tpl.stage || "summarize";
+      $("set-prompt-system").value = tpl.system_prompt || "";
+      $("set-prompt-user").value = tpl.user_prompt || "";
+      $("btn-set-prompt-reset").classList.toggle("hidden", !!tpl.builtin);
+    }
+  }
+
+  $("btn-set-prompt-new").addEventListener("click", () => {
+    $("set-prompt-list").querySelectorAll(".prompt-item").forEach((el) => el.classList.remove("active"));
+    $("set-prompt-id").value = "";
+    $("set-prompt-id").readOnly = false;
+    $("set-prompt-name").value = "";
+    $("set-prompt-desc").value = "";
+    $("set-prompt-stage").value = "summarize";
+    $("set-prompt-system").value = "You are a helpful note-taking assistant.\nLanguage rule: {output_language_instruction}";
+    $("set-prompt-user").value = "# Title: {title}\n# Hotwords:\n{hotwords}\n\n# Transcript:\n{transcript}";
+    $("btn-set-prompt-reset").classList.add("hidden");
+    $("set-prompt-msg").textContent = "Creating new prompt";
+  });
+
+  $("btn-set-prompt-save").addEventListener("click", async () => {
+    const idRaw = $("set-prompt-id").value.trim();
+    const name = $("set-prompt-name").value.trim();
+    if (!name) {
+      alert("Please enter a Display Name for the prompt.");
+      return;
+    }
+    const pid = idRaw || name.toLowerCase().replace(/[^a-z0-9]+/g, "_");
+    const payload = {
+      id: pid,
+      name,
+      description: $("set-prompt-desc").value.trim(),
+      stage: $("set-prompt-stage").value,
+      system_prompt: $("set-prompt-system").value,
+      user_prompt: $("set-prompt-user").value,
+    };
+    const res = await api(`/api/prompts/${encodeURIComponent(pid)}`, {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    state.prompts = await api("/api/prompts");
+    refreshPromptDropdowns();
+    renderSettingsPromptManager(res.prompt.id);
+    $("set-prompt-msg").textContent = "Prompt saved!";
+    setTimeout(() => ($("set-prompt-msg").textContent = ""), 2000);
+  });
+
+  $("btn-set-prompt-reset").addEventListener("click", async () => {
+    const pid = $("set-prompt-id").value.trim();
+    if (!pid || !confirm(`Reset/delete custom prompt "${pid}"?`)) return;
+    const res = await api(`/api/prompts/${encodeURIComponent(pid)}`, { method: "DELETE" });
+    state.prompts = res.prompts || (await api("/api/prompts"));
+    refreshPromptDropdowns();
+    const nextId = state.prompts.some((p) => p.id === pid) ? pid : (state.prompts[0]?.id || "");
+    renderSettingsPromptManager(nextId);
+    $("set-prompt-msg").textContent = res.action === "reset" ? "Reset to default!" : "Deleted!";
+    setTimeout(() => ($("set-prompt-msg").textContent = ""), 2000);
   });
 
   $("btn-save-settings").addEventListener("click", async () => {

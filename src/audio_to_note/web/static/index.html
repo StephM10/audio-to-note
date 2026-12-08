@@ -328,7 +328,7 @@
 
   <!-- Settings Modal -->
   <div id="modal-settings" class="modal hidden">
-    <div class="modal-card">
+    <div class="modal-card wide">
       <div class="modal-header">
         <h2>Settings (saved to local config/config.yaml)</h2>
         <button class="btn-icon" data-close="modal-settings">✕</button>
@@ -351,6 +351,38 @@
         <label>Default LLM Model <input type="text" id="set-llm-model" /></label>
         <label>Default Max Output Tokens (increase e.g. 8192+ for thinking models) <input type="number" id="set-llm-max-tokens" min="256" step="256" /></label>
         <label>Max Context Tokens (triggers Map-Reduce above this) <input type="number" id="set-llm-ctx" /></label>
+
+        <h3>AI Prompt Templates (Summary &amp; Polish)</h3>
+        <div class="prompt-mgr">
+          <div class="prompt-mgr-list" id="set-prompt-list"></div>
+          <div class="prompt-mgr-editor field-col">
+            <div class="two-col">
+              <label>Prompt ID <input type="text" id="set-prompt-id" placeholder="e.g. meeting_minutes" /></label>
+              <label>Stage
+                <select id="set-prompt-stage">
+                  <option value="summarize">summarize (AI Summary)</option>
+                  <option value="polish">polish (Transcript Polish)</option>
+                </select>
+              </label>
+            </div>
+            <div class="two-col">
+              <label>Display Name <input type="text" id="set-prompt-name" placeholder="Meeting Minutes" /></label>
+              <label>Description <input type="text" id="set-prompt-desc" placeholder="Short description" /></label>
+            </div>
+            <label>System Prompt
+              <textarea id="set-prompt-system" rows="4"></textarea>
+            </label>
+            <label>User Prompt Template <span class="muted">(placeholders: <code>{transcript}</code>, <code>{hotwords}</code>, <code>{title}</code>)</span>
+              <textarea id="set-prompt-user" rows="7"></textarea>
+            </label>
+            <div class="row-end">
+              <span id="set-prompt-msg" class="muted small"></span>
+              <button type="button" class="btn btn-ghost btn-sm" id="btn-set-prompt-new">+ New</button>
+              <button type="button" class="btn btn-secondary btn-sm hidden" id="btn-set-prompt-reset">Reset / Delete</button>
+              <button type="button" class="btn btn-primary btn-sm" id="btn-set-prompt-save">Save Prompt</button>
+            </div>
+          </div>
+        </div>
       </div>
       <div class="modal-footer">
         <button class="btn btn-secondary" data-close="modal-settings">Cancel</button>

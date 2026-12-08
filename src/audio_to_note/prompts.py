@@ -152,3 +152,20 @@ def save_prompt(project_root: Path, prompt: PromptTemplate) -> Path:
     prompt.source_path = str(target_path)
     prompt.builtin = False
     return target_path
+
+
+def delete_user_prompt(project_root: Path, prompt_id: str) -> str:
+    """Remove a user prompt override or custom prompt from ``<root>/prompts/``.
+
+    Returns ``"reset"`` if a built-in prompt remains under the same ID,
+    ``"deleted"`` if it was a custom prompt, or ``"not_found"`` if no user file existed.
+    """
+    safe_id = re.sub(r"[^a-zA-Z0-9_-]+", "_", prompt_id).strip("_")
+    if not safe_id:
+        return "not_found"
+    user_file = project_root / "prompts" / f"{safe_id}.md"
+    if not user_file.exists():
+        return "not_found"
+    user_file.unlink()
+    has_builtin = (BUILTIN_PROMPTS_DIR / f"{safe_id}.md").exists()
+    return "reset" if has_builtin else "deleted"

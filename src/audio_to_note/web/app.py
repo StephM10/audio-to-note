@@ -38,7 +38,7 @@ from ..hotwords import (
 from ..llm import get_llm_provider
 from ..models import Transcript
 from ..pipeline import JobManager, PipelineOptions, run_pipeline
-from ..prompts import PromptTemplate, list_prompts, save_prompt
+from ..prompts import PromptTemplate, delete_user_prompt, list_prompts, save_prompt
 from ..summarizer import format_transcript_for_llm
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
@@ -319,6 +319,11 @@ def create_app(project_root: Path | None = None, config_path: Path | None = None
         )
         saved_path = save_prompt(root, tpl)
         return {"ok": True, "path": str(saved_path), "prompt": tpl.to_dict()}
+
+    @app.delete("/api/prompts/{prompt_id}")
+    def delete_prompt_endpoint(prompt_id: str) -> dict[str, Any]:
+        action = delete_user_prompt(root, prompt_id)
+        return {"ok": True, "action": action, "prompts": [item.to_dict() for item in list_prompts(root)]}
 
     @app.get("/api/fs/browse")
     def browse_filesystem(
